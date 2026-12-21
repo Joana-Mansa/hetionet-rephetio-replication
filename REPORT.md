@@ -23,10 +23,26 @@ Every number below regenerates from a committed CSV or a committed Cypher query.
 
 I loaded Hetionet v1.0 into a local Neo4j Desktop instance: **47,031 nodes of 11
 types and 2,250,197 relationships of 24 types**, integrated from 29 public
-databases. I stored every node under a single `:Entity` label with `kind` as a
-property, and every relationship as `:RELATES_TO` with the metaedge code as a
-property. That is not how Hetionet ships, but it lets one Cypher query serve
+databases. I first stored every node under a single `:Entity` label with `kind`
+as a property, and every relationship as `:RELATES_TO` with the metaedge code as
+a property. That is not how Hetionet ships, but it lets one Cypher query serve
 every metapath, with only the metaedge parameter changing.
+
+I later remodelled it to a typed schema, one label per node type and one
+relationship type per metaedge, because the GraphRAG work needed a schema a
+language model could reason about. The migration is in
+`src/remodel_to_typed.cypher` and it is lossless: all 24 metaedge counts are
+unchanged, and the committed feature tables regenerate from the typed graph to
+within floating-point epsilon, so every number in this report still holds.
+
+That remodelling taught me something I had not expected, and it is the reason I
+am writing it down rather than treating it as housekeeping. Dropping the
+`metaedge` property did not break the old queries loudly. Neo4j treats an
+unknown relationship type as a warning, not an error, so every query written
+against the old schema kept running and returned zero rows. Code that silently
+returns nothing is worse than code that crashes, and the defence is a check that
+asserts the schema is what you think it is before you trust an empty result.
+`python src/schema.py` is that check.
 
 I also pushed a filtered 14-metaedge clinical subgraph (21,646 nodes, 234,512
 edges) to Neo4j AuraDB, so the clinically relevant slice is reachable without a
@@ -269,7 +285,89 @@ metapaths of length 2 to 4, found 709 significant against permuted graphs,
 computed 142, and finished with a 31-feature model. I used six metapaths, all of
 length 2. That is a difference of scale, not of design.
 
+## A second strand: GraphRAG with a local model
+
+Separately from the scoring work, I put a small local language model in front of
+the same graph to see whether it could be queried in natural language:
+`qwen2.5-coder:3b` through Ollama, running on my own GPU with no API key and no
+data leaving the machine. The notebook is `notebooks/graphrag_ollama.ipynb`.
+
+I tested two routes. In the first, I write the Cypher and the model only phrases
+the rows. In the second, Text2Cypher, I give the model the schema and it writes
+the query itself. Everything is at temperature 0 and repeated three times, and
+correctness is scored against hand-written ground-truth row counts rather than
+against my impression of the output.
+
+**A length cap is a silent filter.** My fixed query retrieved ten compounds.
+Asking for the answer in three sentences produced a fluent paragraph naming
+three of them and silently dropping seven, identically in all three repeats.
+Retrieval was perfect and the answer was 30% complete, and nothing in the output
+tells those apart. Asking instead for a complete list recovered all ten. The
+lesson is that retrieval accuracy and answer accuracy are different numbers, and
+only the second one reaches the reader. Counting entities retrieved against
+entities named is one line of code.
+
+**A worked example beats an instruction, and the gap is total.** Getting a 3B
+model to produce correct edge direction was the hardest part. I compared four
+schema framings on six questions, three repeats each:
+
+| What the schema said | Exactly right | Wrote undirected Cypher |
+| --- | --- | --- |
+| Arrows written into the schema | 12/18 | 0/18 |
+| Relationship types, no direction | 9/18 | 0/18 |
+| Types plus an explicit instruction to drop arrows | 9/18 | 0/18 |
+| The same instruction plus two worked examples | **18/18** | **18/18** |
+
+The instruction on its own did not help a little, it did nothing: identical to
+omitting it, and it never once produced the syntax it demanded. Two examples
+took the same schema to a perfect score.
+
+The design decision underneath is the part I would reuse. Rather than teaching
+the model to get direction right, I removed direction from the problem: every
+Hetionet relationship type joins exactly one ordered pair of labels, so
+`-[:TREATS]-` is unambiguous and an undirected match loses nothing. The schema
+that is easiest to use correctly is also the one that throws away information
+the model never needed. Making a question impossible to ask wrongly is cheaper
+than making a model answer it rightly.
+
+**An incomplete schema produces wrong answers, not errors.** My first schema
+listed 18 of the 24 relationship types. Those six missing types carry 992,070 of
+2,250,197 relationships, so 44% of the graph was unreachable, while the schema
+still declared node labels that only those types could reach. Across six
+questions needing them, the 18-type schema failed every one: it invented a
+relationship type that does not exist, it substituted real types meaning
+something else, and once it did something worse.
+
+Asked which anatomies upregulate CD52, a lymphocyte surface marker, the complete
+schema answers lymph node, blood, bone marrow and lung. The incomplete schema
+had no such relationship available, so it built a two-hop path through Disease
+instead and returned ureter, gonad, renal system and renal vein. Both are
+well-formed Cypher against a real graph returning real anatomy names. One is
+correct and the other is unrelated, and the output gives a reader no way to tell
+which they are holding.
+
+This is the finding I would carry into any knowledge-graph assistant. The risk
+is not the questions that fail. It is the questions that succeed wrongly, which
+look exactly like the ones that succeed.
+
+**Where the two strands meet.** The fixed query I used for retrieval is the
+`CbGaD` metapath written as a question: compound binds gene, gene associated
+with disease. It is the strongest single gene metapath in the replication, at
+AUROC 0.717 alone. As a GraphRAG retrieval it returns ten compounds in whatever
+order the database supplies, with `LIMIT 10` choosing them. As a DWPC feature,
+the same traversal is degree-weighted so a compound binding a promiscuous hub
+counts for less than one binding a specific gene, and the ten returned are the
+ten best. The same path, unranked and ranked. The system worth building does
+both: retrieve by path, rank by DWPC, phrase the ranked result, and keep the
+path as the explanation of the score.
+
 ## Limitations
+
+On the GraphRAG side: one model at one size, six benchmark questions about one
+disease and two genes, and row count against ground truth as a coarse proxy for
+correctness. Enough to establish a 9/18 against 18/18 gap, not enough to put an
+interval on it. The 7B model is pulled locally and the ablation runs against it
+unchanged, which is the first thing to do next.
 
 - **No permuted-graph baseline.** The paper derives five permuted hetnets and
   uses them to test each metapath's AUROC against a degree-preserving null. I did

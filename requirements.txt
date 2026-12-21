@@ -5,3 +5,6 @@ scikit-learn==1.7.2
 scipy==1.15.3
 python-dotenv==1.2.4
 ipykernel==7.3.0
+# GraphRAG notebook only
+neo4j-graphrag==1.24.0
+ollama==0.6.5
