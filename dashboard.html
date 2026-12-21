@@ -190,7 +190,10 @@
       plausibly live, and how much of an apparent signal is really just node degree.</p>
     <p class="meta-line">Every figure below comes from a Cypher query in
       <code>src/exploratory_queries.cypher</code> or from a committed feature table. Hetionet v1.0 is
-      loaded as a single <code>:Entity</code> label with a <code>kind</code> property.</p>
+      loaded in a typed schema: one label per node type, one relationship type per metaedge.
+      It was first loaded under a single <code>:Entity</code> label and remodelled later
+      (<code>src/remodel_to_typed.cypher</code>); every figure here is unchanged by that, which is
+      how the migration was checked.</p>
   </div>
 </header>
 

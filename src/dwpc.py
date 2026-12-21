@@ -7,12 +7,24 @@ original study.
 
 Degrees are scoped to the metaedge of the edge being traversed, not the node's
 total degree. That scoping is what makes the damping meaningful.
+
+These queries target the typed schema (see src/schema.py). Cypher cannot
+parameterise a relationship type, so the query text is built per metapath
+instead of a parameter changing. Every substitution goes through schema.rel(),
+which rejects anything not in the metaedge table, so the text can only ever be
+built from a fixed set of 24 strings.
+
+The upside of the typed form shows up in the degree terms: COUNT { (n)-[:BINDS]-() }
+is answered from Neo4j's relationship-type counts, where the untyped equivalent
+had to walk every edge on the node and test a property.
 """
 import numpy as np
 
+from schema import rel
+
 DAMPING = 0.4
 
-# metapath -> (first metaedge, middle node kind, second metaedge)
+# metapath -> (first metaedge, middle node label, second metaedge)
 GENE_METAPATHS = {
     "CbGaD": ("CbG", "Gene", "DaG"),  # compound binds gene, gene associated with disease
     "CbGdD": ("CbG", "Gene", "DdG"),  # ... gene downregulated in disease
@@ -25,17 +37,18 @@ SIMILARITY_METAPATHS = {
 }
 ALL_METAPATHS = {**GENE_METAPATHS, **SIMILARITY_METAPATHS}
 
+TREATS = rel("CtD")
+
 # Protocol A (the original study): hide only the focal compound-disease edge.
-DWPC_QUERY = """
-MATCH (c:Entity {id:$cid})-[r1:RELATES_TO {metaedge:$e1}]-(m:Entity {kind:$mkind})
-      -[r2:RELATES_TO {metaedge:$e2}]-(d:Entity {id:$did})
-WHERE NOT (r1.metaedge='CtD' AND startNode(r1).id=$cid AND endNode(r1).id=$did)
-  AND NOT (r2.metaedge='CtD' AND startNode(r2).id=$cid AND endNode(r2).id=$did)
+DWPC_TEMPLATE = """
+MATCH (c:Compound {{id:$cid}})-[r1:{t1}]-(m:{mlabel})-[r2:{t2}]-(d:Disease {{id:$did}})
+WHERE NOT (type(r1)='{treats}' AND startNode(r1).id=$cid AND endNode(r1).id=$did)
+  AND NOT (type(r2)='{treats}' AND startNode(r2).id=$cid AND endNode(r2).id=$did)
 WITH c,m,d,r1,r2,
-     COUNT { (c)-[:RELATES_TO {metaedge:$e1}]-() } AS cdeg,
-     COUNT { (m)-[:RELATES_TO {metaedge:$e1}]-() } AS mdeg1,
-     COUNT { (m)-[:RELATES_TO {metaedge:$e2}]-() } AS mdeg2,
-     COUNT { (d)-[:RELATES_TO {metaedge:$e2}]-() } AS ddeg
+     COUNT {{ (c)-[:{t1}]-() }} AS cdeg,
+     COUNT {{ (m)-[:{t1}]-() }} AS mdeg1,
+     COUNT {{ (m)-[:{t2}]-() }} AS mdeg2,
+     COUNT {{ (d)-[:{t2}]-() }} AS ddeg
 RETURN coalesce(sum(1.0/((cdeg^$w)*(mdeg1^$w)*(mdeg2^$w)*(ddeg^$w))),0.0) AS dwpc
 """
 
@@ -44,24 +57,29 @@ RETURN coalesce(sum(1.0/((cdeg^$w)*(mdeg1^$w)*(mdeg2^$w)*(ddeg^$w))),0.0) AS dwp
 # CrCtD is not computable under this protocol: every CrCtD path for a pair (c, d)
 # ends on a treatment edge into d itself, so holding out d removes the feature
 # rather than correcting it. It is dropped from the Protocol B feature set.
-CTDRD_MASKED_QUERY = """
-MATCH (c:Entity {id:$cid})-[r1:RELATES_TO {metaedge:'CtD'}]-(m:Entity {kind:'Disease'})
-      -[r2:RELATES_TO {metaedge:'DrD'}]-(d:Entity {id:$did})
+CTDRD_MASKED_QUERY = f"""
+MATCH (c:Compound {{id:$cid}})-[r1:{TREATS}]-(m:Disease)
+      -[r2:{rel("DrD")}]-(d:Disease {{id:$did}})
 WHERE NOT (startNode(r1).id=$cid AND endNode(r1).id=$did)
   AND NOT endNode(r1).id IN $maskD
 WITH c,m,d,r1,r2,
-     COUNT { (c)-[e:RELATES_TO {metaedge:'CtD'}]-() WHERE NOT endNode(e).id IN $maskD } AS cdeg,
-     COUNT { (m)-[e:RELATES_TO {metaedge:'CtD'}]-() WHERE NOT endNode(e).id IN $maskD } AS mdeg1,
-     COUNT { (m)-[:RELATES_TO {metaedge:'DrD'}]-() } AS mdeg2,
-     COUNT { (d)-[:RELATES_TO {metaedge:'DrD'}]-() } AS ddeg
+     COUNT {{ (c)-[e:{TREATS}]-() WHERE NOT endNode(e).id IN $maskD }} AS cdeg,
+     COUNT {{ (m)-[e:{TREATS}]-() WHERE NOT endNode(e).id IN $maskD }} AS mdeg1,
+     COUNT {{ (m)-[:{rel("DrD")}]-() }} AS mdeg2,
+     COUNT {{ (d)-[:{rel("DrD")}]-() }} AS ddeg
 RETURN coalesce(sum(1.0/((cdeg^$w)*(mdeg1^$w)*(mdeg2^$w)*(ddeg^$w))),0.0) AS dwpc
 """
 
 
+def dwpc_query(metapath):
+    """Query text for one metapath, built only from the vetted metaedge table."""
+    e1, mlabel, e2 = ALL_METAPATHS[metapath]
+    return DWPC_TEMPLATE.format(
+        t1=rel(e1), t2=rel(e2), mlabel=mlabel, treats=TREATS)
+
+
 def dwpc(session, cid, did, metapath, w=DAMPING):
-    e1, mkind, e2 = ALL_METAPATHS[metapath]
-    rec = session.run(DWPC_QUERY, cid=cid, did=did, e1=e1, e2=e2,
-                      mkind=mkind, w=w).single()
+    rec = session.run(dwpc_query(metapath), cid=cid, did=did, w=w).single()
     return (rec["dwpc"] if rec else 0.0) or 0.0
 
 

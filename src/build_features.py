@@ -9,11 +9,12 @@ because it avoids issuing four degree subqueries per path.
 dwpc.py remains the readable reference implementation; this is the one that
 generates the committed CSVs.
 """
-import os, time
+import time
 from pathlib import Path
 import numpy as np, pandas as pd
-from dotenv import load_dotenv
-from neo4j import GraphDatabase
+
+from config import local_driver
+from schema import METAEDGE_OF, rel
 
 W = 0.4
 METAPATHS = {'CbGaD': ('CbG','Gene','DaG'), 'CbGdD': ('CbG','Gene','DdG'),
@@ -23,14 +24,22 @@ NEEDED = sorted({e for mp in METAPATHS.values() for e in (mp[0], mp[2])})
 
 
 def load_edges():
-    load_dotenv(os.path.join(os.getcwd(), '.env'), override=True)
-    drv = GraphDatabase.driver(os.getenv('LOCAL_URI'),
-                               auth=(os.getenv('LOCAL_USER'), os.getenv('LOCAL_PASSWORD')))
+    """Pull the six metapaths' edges out of the typed graph.
+
+    The rest of this module works in metaedge codes, so the relationship type
+    is translated straight back to its code on the way in. That keeps the
+    schema change confined to this function.
+    """
+    types = [rel(code) for code in NEEDED]
+    drv = local_driver()
     with drv.session() as s:
-        rows = s.run("MATCH (a)-[r:RELATES_TO]->(b) WHERE r.metaedge IN $m "
-                     "RETURN a.id AS s, b.id AS t, r.metaedge AS m", m=NEEDED).data()
+        rows = s.run("MATCH (a)-[r]->(b) WHERE type(r) IN $types "
+                     "RETURN a.id AS s, b.id AS t, type(r) AS rt",
+                     types=types).data()
     drv.close()
-    return pd.DataFrame(rows)
+    frame = pd.DataFrame(rows)
+    frame['m'] = frame.pop('rt').map(METAEDGE_OF)
+    return frame
 
 
 def undirected(edges, metaedge):

@@ -2,23 +2,37 @@
 // Every graph-level figure quoted in REPORT.md and dashboard.html comes from one of these.
 // Figures derived from the feature tables instead come from src/exploratory_analysis.py.
 //
-// Note on schema: relationships carry only a `metaedge` property in this load.
-// There is no `source` or `license` property, so per-database provenance cannot be
-// broken down from the graph as loaded.
+// Schema: the typed form. One label per node type, one relationship type per
+// metaedge, no relationship properties. src/schema.py holds the metaedge-to-type
+// table and `python src/schema.py` verifies a connected graph matches it.
+//
+// These queries were ported from the original uniform schema (:Entity with a
+// `kind` property, :RELATES_TO with a `metaedge` property) after the graph was
+// remodelled; src/remodel_to_typed.cypher is that migration. Every figure below
+// was re-run against the typed graph and is unchanged, which is the check that
+// the remodelling was lossless.
+//
+// Relationships carry no properties at all, and never carried a `source` or
+// `license` one, so per-database provenance cannot be broken down from the graph
+// as loaded.
+//
+// Note the failure mode this schema change creates: a query written against the
+// old form matches an unknown relationship type, which Neo4j reports as a warning
+// and not an error, so it returns zero rows and looks like a finding.
 
 
 // ===========================================================================
 // 1. SCALE AND COMPOSITION
 // ===========================================================================
 
-MATCH (n:Entity) RETURN count(n) AS nodes;
+MATCH (n) RETURN count(n) AS nodes;
 // 47031
 
-MATCH ()-[r:RELATES_TO]->() RETURN count(r) AS relationships;
+MATCH ()-[r]->() RETURN count(r) AS relationships;
 // 2250197
 
 // --- Node composition by type ---
-MATCH (n:Entity)
+MATCH (n)
 RETURN n.kind AS kind, count(*) AS c
 ORDER BY c DESC;
 // Gene 20945 (44.5%), Biological Process 11381 (24.2%), Side Effect 5734 (12.2%),
@@ -26,13 +40,21 @@ ORDER BY c DESC;
 // Symptom 438, Anatomy 402, Pharmacologic Class 345, Disease 137 (0.3%)
 
 // --- Edge composition: all 24 metaedges, with their endpoint types ---
-MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
-RETURN r.metaedge AS metaedge, a.kind AS src, b.kind AS dst, count(*) AS c
+MATCH (a)-[r]->(b)
+RETURN type(r) AS relationship, a.kind AS src, b.kind AS dst, count(*) AS c
 ORDER BY c DESC;
-// GpBP 559504, AeG 526407, Gr>G 265672, GiG 147164, CcSE 138944, AdG 102240,
-// AuG 97848, GpMF 97222, GpPW 84372, GpCC 73566, GcG 61690, CdG 21102, CuG 18756,
-// DaG 12623, CbG 11571, DuG 7731, DdG 7623, CrC 6486, DlA 3602, DpS 3357,
-// PCiC 1029, CtD 755, DrD 543, CpD 390
+// Relationship type (metaedge code) count:
+// PARTICIPATES_BP (GpBP) 559504, EXPRESSES (AeG) 526407, REGULATES (Gr>G) 265672,
+// INTERACTS (GiG) 147164, CAUSES_SIDE_EFFECT (CcSE) 138944,
+// DOWNREGULATES_IN_ANATOMY (AdG) 102240, UPREGULATES_IN_ANATOMY (AuG) 97848,
+// PARTICIPATES_MF (GpMF) 97222, PARTICIPATES_PATHWAY (GpPW) 84372,
+// PARTICIPATES_CC (GpCC) 73566, COVARIES (GcG) 61690,
+// DOWNREGULATES_GENE (CdG) 21102, UPREGULATES_GENE (CuG) 18756,
+// ASSOCIATES_GENE (DaG) 12623, BINDS (CbG) 11571,
+// UPREGULATES_IN_DISEASE (DuG) 7731, DOWNREGULATES_IN_DISEASE (DdG) 7623,
+// RESEMBLES_COMPOUND (CrC) 6486, LOCALISES_TO (DlA) 3602,
+// PRESENTS_SYMPTOM (DpS) 3357, INCLUDES (PCiC) 1029, TREATS (CtD) 755,
+// RESEMBLES_DISEASE (DrD) 543, PALLIATES (CpD) 390
 //
 // Metaedges involving a Gene account for 2095091 of 2250197 relationships = 93.1%.
 // Treatment edges are rare by comparison: 2250197 / 755 = one CtD edge per 2980 edges.
@@ -43,16 +65,16 @@ ORDER BY c DESC;
 // ===========================================================================
 
 // --- Degree distribution by order of magnitude ---
-MATCH (n:Entity)
-WITH COUNT { (n)-[:RELATES_TO]-() } AS deg
+MATCH (n)
+WITH COUNT { (n)-[]-() } AS deg
 WITH CASE WHEN deg < 1 THEN 0 ELSE toInteger(floor(log10(deg))) END AS bucket
 RETURN bucket, count(*) AS c ORDER BY bucket;
 // 1 to 9: 16277;  10 to 99: 18904;  100 to 999: 11703;
 // 1,000 to 9,999: 109;  10,000 and above: 38
 
 // --- Degree summary per node type: this is the key structural finding ---
-MATCH (n:Entity)
-WITH n.kind AS kind, COUNT { (n)-[:RELATES_TO]-() } AS deg
+MATCH (n)
+WITH n.kind AS kind, COUNT { (n)-[]-() } AS deg
 RETURN kind,
        count(*) AS n,
        min(deg) AS dmin,
@@ -81,8 +103,8 @@ ORDER BY n DESC;
 // for degree damping in the DWPC.
 
 // --- Degree centrality: which nodes are the hubs ---
-MATCH (n:Entity)
-WITH n, COUNT { (n)-[:RELATES_TO]-() } AS deg
+MATCH (n)
+WITH n, COUNT { (n)-[]-() } AS deg
 RETURN n.name AS name, n.kind AS kind, deg
 ORDER BY deg DESC LIMIT 12;
 // testis 23879, brain 23633, adrenal gland 23125, blood 20791, heart 19698,
@@ -91,8 +113,8 @@ ORDER BY deg DESC LIMIT 12;
 // All twelve are Anatomy nodes, driven by tissue-gene expression edges (AeG/AdG/AuG).
 
 // --- Highest-degree gene, for the same reason ---
-MATCH (n:Entity {kind:'Gene'})
-WITH n, COUNT { (n)-[:RELATES_TO]-() } AS deg
+MATCH (n:Gene)
+WITH n, COUNT { (n)-[]-() } AS deg
 RETURN n.name AS name, deg ORDER BY deg DESC LIMIT 5;
 // UBC 9372, APP 2432, PCNA 2146, CDC20 2051, RPS4Y1 1963
 // UBC (ubiquitin C) is a canonical promiscuous interactor: a path through it
@@ -104,7 +126,7 @@ RETURN n.name AS name, deg ORDER BY deg DESC LIMIT 5;
 // ===========================================================================
 
 // --- The prediction space: which compounds and diseases have any treatment edge ---
-MATCH (c:Entity)-[:RELATES_TO {metaedge:'CtD'}]->(d:Entity)
+MATCH (c:Compound)-[:TREATS]->(d:Disease)
 RETURN count(DISTINCT c) AS treating_compounds,
        count(DISTINCT d) AS treated_diseases,
        count(*)          AS treatment_edges;
@@ -112,12 +134,12 @@ RETURN count(DISTINCT c) AS treating_compounds,
 // 387 * 77 = 29799 candidate pairs, of which 755 are positive: density 2.53%.
 
 // --- Treatments per disease ---
-MATCH (c:Entity)-[:RELATES_TO {metaedge:'CtD'}]->(d:Entity)
+MATCH (c:Compound)-[:TREATS]->(d:Disease)
 WITH d, count(c) AS k
 RETURN min(k) AS kmin, percentileCont(k, 0.5) AS median, avg(k) AS mean, max(k) AS kmax;
 // min 1, median 7, mean 9.81, max 68
 
-MATCH (c:Entity)-[:RELATES_TO {metaedge:'CtD'}]->(d:Entity)
+MATCH (c:Compound)-[:TREATS]->(d:Disease)
 WITH d, count(c) AS k
 RETURN d.name AS name, k ORDER BY k DESC LIMIT 15;
 // hypertension 68, hematologic cancer 51, asthma 37, breast cancer 29,
@@ -126,14 +148,14 @@ RETURN d.name AS name, k ORDER BY k DESC LIMIT 15;
 // atopic dermatitis 16, rheumatoid arthritis 15, allergic rhinitis 15
 
 // --- Diseases treated per compound ---
-MATCH (c:Entity)-[:RELATES_TO {metaedge:'CtD'}]->(d:Entity)
+MATCH (c:Compound)-[:TREATS]->(d:Disease)
 WITH c, count(d) AS k
 RETURN min(k) AS kmin, percentileCont(k, 0.5) AS median, avg(k) AS mean, max(k) AS kmax;
 // min 1, median 1, mean 1.95, max 19
 // The median compound treats exactly ONE disease. This matters: it is why a
 // leave-one-out degree prior collapses (see src/exploratory_analysis.py).
 
-MATCH (c:Entity)-[:RELATES_TO {metaedge:'CtD'}]->(d:Entity)
+MATCH (c:Compound)-[:TREATS]->(d:Disease)
 WITH c, count(d) AS k
 RETURN c.name AS name, k ORDER BY k DESC LIMIT 15;
 // Methotrexate 19, Doxorubicin 17, Prednisone 15, Epirubicin 14, Prednisolone 13,
@@ -142,20 +164,20 @@ RETURN c.name AS name, k ORDER BY k DESC LIMIT 15;
 // Broad immunosuppressants and cytotoxics, not versatile targeted drugs.
 
 // --- Do palliative and therapeutic edges overlap? ---
-MATCH (c:Entity)-[:RELATES_TO {metaedge:'CpD'}]->(d:Entity)
+MATCH (c:Compound)-[:PALLIATES]->(d:Disease)
 WITH c, d
-OPTIONAL MATCH (c)-[t:RELATES_TO {metaedge:'CtD'}]->(d)
+OPTIONAL MATCH (c)-[t:TREATS]->(d)
 RETURN count(*) AS palliative_edges, count(t) AS also_therapeutic;
 // 390 palliative edges, 0 of which are also therapeutic.
 // The two relations are disjoint, not graded.
 
 // --- Similarity layers, which the CrCtD and CtDrD metapaths traverse ---
-MATCH (a:Entity)-[:RELATES_TO {metaedge:'DrD'}]-(b:Entity)
+MATCH (a:Disease)-[:RESEMBLES_DISEASE]-(b:Disease)
 WITH a, count(DISTINCT b) AS k
 RETURN count(*) AS diseases_with_drd, avg(k) AS mean_k, max(k) AS max_k;
 // 129 of 137 diseases have at least one DrD edge, mean 8.4 neighbours, max 33
 
-MATCH (a:Entity)-[:RELATES_TO {metaedge:'CrC'}]-(b:Entity)
+MATCH (a:Compound)-[:RESEMBLES_COMPOUND]-(b:Compound)
 WITH a, count(DISTINCT b) AS k
 RETURN count(*) AS compounds_with_crc, avg(k) AS mean_k, max(k) AS max_k;
 // 1281 of 1552 compounds have at least one CrC edge, mean 10.1 neighbours, max 58
@@ -167,9 +189,9 @@ RETURN count(*) AS compounds_with_crc, avg(k) AS mean_k, max(k) AS max_k;
 
 // For each known treatment, does the compound bind a gene the disease is
 // associated with? This is the CbGaD metapath reduced to a yes/no question.
-MATCH (c:Entity)-[:RELATES_TO {metaedge:'CtD'}]->(d:Entity)
+MATCH (c:Compound)-[:TREATS]->(d:Disease)
 WITH c, d
-OPTIONAL MATCH (c)-[:RELATES_TO {metaedge:'CbG'}]->(g:Entity)<-[:RELATES_TO {metaedge:'DaG'}]-(d)
+OPTIONAL MATCH (c)-[:BINDS]->(g:Gene)<-[:ASSOCIATES_GENE]-(d)
 WITH c, d, count(DISTINCT g) AS shared
 RETURN sum(CASE WHEN shared > 0 THEN 1 ELSE 0 END) AS pairs_with_shared_gene,
        count(*) AS total_pairs,
@@ -192,8 +214,8 @@ RETURN sum(CASE WHEN shared > 0 THEN 1 ELSE 0 END) AS pairs_with_shared_gene,
 // Aggregates hide what a single row of the prediction problem looks like.
 
 // --- Isolated nodes: present in the graph, connected to nothing ---
-MATCH (n:Entity)
-WITH n.kind AS kind, COUNT { (n)-[:RELATES_TO]-() } AS deg
+MATCH (n)
+WITH n.kind AS kind, COUNT { (n)-[]-() } AS deg
 WHERE deg = 0
 RETURN kind, count(*) AS isolated ORDER BY isolated DESC;
 // Gene 1800, Side Effect 33, Symptom 23, Compound 14, Anatomy 2, Disease 1
@@ -201,26 +223,28 @@ RETURN kind, count(*) AS isolated ORDER BY isolated DESC;
 // named by some source database but carrying no edge any path could traverse.
 
 // --- Where MS sits among diseases by degree ---
-MATCH (d:Entity {kind:'Disease'})
-WITH d, COUNT { (d)-[:RELATES_TO]-() } AS deg
+MATCH (d:Disease)
+WITH d, COUNT { (d)-[]-() } AS deg
 RETURN percentileCont(deg, 0.25) AS p25, percentileCont(deg, 0.5) AS median,
        percentileCont(deg, 0.75) AS p75, max(deg) AS dmax;
 // p25 65, median 151, p75 444, max 1159
 
-MATCH (d:Entity {name:'multiple sclerosis'})
-RETURN COUNT { (d)-[:RELATES_TO]-() } AS degree;
+MATCH (d:Disease {name:'multiple sclerosis'})
+RETURN COUNT { (d)-[]-() } AS degree;
 // 317: above the median, below the upper quartile. Moderately well studied.
 
 // --- Everything the graph knows about MS, broken down by relation ---
-MATCH (d:Entity {kind:'Disease', name:'multiple sclerosis'})-[r:RELATES_TO]-(n:Entity)
-RETURN r.metaedge AS metaedge, n.kind AS kind, count(*) AS edges
+MATCH (d:Disease {name:'multiple sclerosis'})-[r]-(n)
+RETURN type(r) AS relationship, n.kind AS kind, count(*) AS edges
 ORDER BY edges DESC;
-// DaG Gene 150, DpS Symptom 78, DlA Anatomy 39, CpD Compound 22,
-// DdG Gene 16, CtD Compound 11, DrD Disease 1
+// ASSOCIATES_GENE (DaG) Gene 150, PRESENTS_SYMPTOM (DpS) Symptom 78,
+// LOCALISES_TO (DlA) Anatomy 39, PALLIATES (CpD) Compound 22,
+// DOWNREGULATES_IN_DISEASE (DdG) Gene 16, TREATS (CtD) Compound 11,
+// RESEMBLES_DISEASE (DrD) Disease 1
 // 317 edges to 316 distinct neighbours.
 
 // --- The 11 compounds that treat MS ---
-MATCH (c:Entity)-[:RELATES_TO {metaedge:'CtD'}]->(:Entity {name:'multiple sclerosis'})
+MATCH (c:Compound)-[:TREATS]->(:Disease {name:'multiple sclerosis'})
 RETURN c.name AS compound ORDER BY compound;
 // Azathioprine, Betamethasone, Cladribine, Dexamethasone, Fingolimod, Methotrexate,
 // Methylprednisolone, Mitoxantrone, Prednisolone, Prednisone, Triamcinolone
@@ -229,11 +253,11 @@ RETURN c.name AS compound ORDER BY compound;
 // specific to MS.
 
 // --- How wide is the similarity route for MS? ---
-MATCH (:Entity {name:'multiple sclerosis'})-[:RELATES_TO {metaedge:'DrD'}]-(o:Entity)
+MATCH (:Disease {name:'multiple sclerosis'})-[:RESEMBLES_DISEASE]-(o:Disease)
 RETURN o.name AS similar_disease;
 // amyotrophic lateral sclerosis, and nothing else.
 
-MATCH (c:Entity)-[:RELATES_TO {metaedge:'CtD'}]->(:Entity {name:'amyotrophic lateral sclerosis'})
+MATCH (c:Compound)-[:TREATS]->(:Disease {name:'amyotrophic lateral sclerosis'})
 RETURN c.name AS compound;
 // Riluzole, and nothing else.
 //
@@ -242,8 +266,8 @@ RETURN c.name AS compound;
 // AUROC 0.692 across the whole table can be near-useless for a specific disease.
 
 // --- How common is that? ---
-MATCH (a:Entity {kind:'Disease'})
-WITH a, COUNT { (a)-[:RELATES_TO {metaedge:'DrD'}]-() } AS k
+MATCH (a:Disease)
+WITH a, COUNT { (a)-[:RESEMBLES_DISEASE]-() } AS k
 WHERE k <= 1
 RETURN k, count(*) AS diseases ORDER BY k;
 // 0 neighbours: 8 diseases.  1 neighbour: 8 diseases.
