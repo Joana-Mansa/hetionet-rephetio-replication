@@ -258,6 +258,16 @@
 </figure>
 
 <figure>
+  <figcaption>Isolated nodes: in the graph, connected to nothing</figcaption>
+  <p class="figsub">1,873 nodes have degree zero. They are dead weight in any traversal, and the
+    1,800 genes among them are 8.6% of all genes: present in the node list because some source
+    database names them, but carrying no edge any path could use.</p>
+  <div class="chart" id="c-isolated" style="--labw: 160px"></div>
+  <button class="tbtn" data-table="t-isolated">Show data</button>
+  <div id="t-isolated" hidden></div>
+</figure>
+
+<figure>
   <figcaption>The twelve highest-degree nodes in the graph</figcaption>
   <p class="figsub">Every one is an anatomy node. None is biologically specific: they are tissues
     where a great many genes happen to have been measured as expressed.</p>
@@ -314,6 +324,36 @@
   <p>Separately, the 390 palliative edges (<code>CpD</code>) and the 755 therapeutic edges
     (<code>CtD</code>) do not overlap at all. No compound-disease pair carries both. They are
     disjoint claims, not graded ones.</p>
+</div>
+
+<h2>3b. One disease up close: multiple sclerosis</h2>
+<p class="lede">Aggregates hide what a single row of this problem actually looks like. Multiple
+  sclerosis has 317 edges, against a median of 151 across the 137 diseases and an upper quartile of
+  444. It is moderately well studied, neither a hub nor a neglected case.</p>
+
+<figure>
+  <figcaption>Everything the graph knows about multiple sclerosis, by relation</figcaption>
+  <p class="figsub">317 edges to 316 distinct neighbours. Gene associations dominate, as everywhere
+    else in Hetionet.</p>
+  <div class="chart" id="c-ms" style="--labw: 240px"></div>
+  <button class="tbtn" data-table="t-ms">Show data</button>
+  <div id="t-ms" hidden></div>
+</figure>
+
+<div class="callout">
+  <p><strong>The 11 treatments are mostly not MS drugs.</strong> Azathioprine, betamethasone,
+    dexamethasone, methotrexate, methylprednisolone, prednisolone, prednisone and triamcinolone are
+    broad immunosuppressants and corticosteroids that appear against many autoimmune diseases. Only
+    fingolimod, cladribine and mitoxantrone are specific to MS. The concentration seen in section 3
+    is visible inside a single disease.</p>
+  <p><strong>And the similarity route is one path wide.</strong> MS has exactly one
+    <code>DrD</code> neighbour, amyotrophic lateral sclerosis, which itself has exactly one
+    treatment, riluzole. So the whole <code>CtDrD</code> feature, for every one of the 387 candidate
+    compounds scored against MS, rests on that single path. 16 of the 137 diseases have zero or one
+    similarity neighbour.</p>
+  <p>This is what the aggregate AUROCs cannot show. A similarity feature scoring 0.692 across the
+    whole table can be close to useless for the particular disease you care about, and the summary
+    number will never tell you.</p>
 </div>
 
 <h2>4. Does gene-level biology separate treatments from non-treatments?</h2>
@@ -457,6 +497,9 @@ const DATA = {
   metaedges: [["GpBP",559504,"Gene participates in Biological Process"],["AeG",526407,"Anatomy expresses Gene"],["Gr>G",265672,"Gene regulates Gene"],["GiG",147164,"Gene interacts Gene"],["CcSE",138944,"Compound causes Side Effect"],["AdG",102240,"Anatomy downregulates Gene"],["AuG",97848,"Anatomy upregulates Gene"],["GpMF",97222,"Gene participates in Molecular Function"],["GpPW",84372,"Gene participates in Pathway"],["GpCC",73566,"Gene participates in Cellular Component"],["GcG",61690,"Gene covaries Gene"],["CdG",21102,"Compound downregulates Gene"],["CuG",18756,"Compound upregulates Gene"],["DaG",12623,"Disease associates Gene"],["CbG",11571,"Compound binds Gene"],["DuG",7731,"Disease upregulates Gene"],["DdG",7623,"Disease downregulates Gene"],["CrC",6486,"Compound resembles Compound"],["DlA",3602,"Disease localises to Anatomy"],["DpS",3357,"Disease presents Symptom"],["PCiC",1029,"Pharmacologic Class includes Compound"],["CtD",755,"Compound treats Disease"],["DrD",543,"Disease resembles Disease"],["CpD",390,"Compound palliates Disease"]],
   deghist: [["1 to 9",16277],["10 to 99",18904],["100 to 999",11703],["1,000 to 9,999",109],["10,000 and above",38]],
   degkind: [["Anatomy",15,23879,402],["Gene",82,9372,20945],["Compound",75,1140,1552],["Disease",151,1159,137],["Pathway",23,1956,1822],["Cellular Component",9,1000,1391],["Biological Process",10,999,11381],["Molecular Function",6,955,2884],["Side Effect",3,932,5734],["Symptom",5,49,438],["Pharmacologic Class",1,22,345]],
+  // [node type, isolated count, total nodes of that type]
+  isolated: [["Gene",1800,20945],["Side Effect",33,5734],["Symptom",23,438],["Compound",14,1552],["Anatomy",2,402],["Disease",1,137]],
+  ms: [["Disease associates Gene (DaG)",150],["Disease presents Symptom (DpS)",78],["Disease localises to Anatomy (DlA)",39],["Compound palliates MS (CpD)",22],["Disease downregulates Gene (DdG)",16],["Compound treats MS (CtD)",11],["Disease resembles Disease (DrD)",1]],
   hubs: [["testis",23879],["brain",23633],["adrenal gland",23125],["blood",20791],["heart",19698],["liver",19448],["lung",17968],["cerebellum",17304],["thyroid gland",17106],["lymph node",16910],["adipose tissue",16723],["pituitary gland",15971]],
   tdis: [["hypertension",68],["hematologic cancer",51],["asthma",37],["breast cancer",29],["coronary artery disease",28],["epilepsy syndrome",25],["type 2 diabetes mellitus",22],["glaucoma",21],["prostate cancer",21],["psoriasis",21],["lung cancer",16],["ulcerative colitis",16],["atopic dermatitis",16],["rheumatoid arthritis",15],["allergic rhinitis",15]],
   tcomp: [["Methotrexate",19],["Doxorubicin",17],["Prednisone",15],["Epirubicin",14],["Prednisolone",13],["Triamcinolone",12],["Dexamethasone",11],["Betamethasone",11],["Etoposide",11],["Dactinomycin",10],["Methylprednisolone",10],["Docetaxel",9],["Carboplatin",9],["Cisplatin",8],["Hydrocortisone",8]],
@@ -618,8 +661,16 @@ grouped("c-degkind", DATA.degkind.map(([k, m, x]) => [k, m, x]),
 table("t-degkind", ["Node type", "Nodes", "Median degree", "Max degree", "Max over median"],
   DATA.degkind.map(([k, m, x, n]) => [k, fmtN(n), fmtN(m), fmtN(x), Math.round(x / m) + "x"]));
 
+bars("c-isolated", DATA.isolated.map(([k, v, t]) => [k, v, "of " + fmtN(t) + " " + k.toLowerCase() + " nodes"]),
+  { scale: "log" });
+table("t-isolated", ["Node type", "Isolated", "Total of that type", "Share isolated"],
+  DATA.isolated.map(([k, v, t]) => [k, fmtN(v), fmtN(t), ((v / t) * 100).toFixed(1) + "%"]));
+
 bars("c-hubs", DATA.hubs);
 table("t-hubs", ["Node", "Type", "Degree"], DATA.hubs.map(([k, v]) => [k, "Anatomy", fmtN(v)]));
+
+bars("c-ms", DATA.ms, { scale: "log", color: "var(--series-3)" });
+table("t-ms", ["Relation", "Edges"], DATA.ms.map(([k, v]) => [k, v]));
 
 bars("c-tdis", DATA.tdis);
 table("t-tdis", ["Disease", "Treatments"], DATA.tdis.map(([k, v]) => [k, v]));

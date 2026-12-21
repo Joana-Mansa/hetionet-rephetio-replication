@@ -184,3 +184,67 @@ RETURN sum(CASE WHEN shared > 0 THEN 1 ELSE 0 END) AS pairs_with_shared_gene,
 //
 // Enrichment is therefore 61.5% / 24.0% = 2.6x. Real, but far from decisive:
 // 24% of random pairs in this space already share a gene.
+
+
+// ===========================================================================
+// 5. ONE DISEASE UP CLOSE: MULTIPLE SCLEROSIS
+// ===========================================================================
+// Aggregates hide what a single row of the prediction problem looks like.
+
+// --- Isolated nodes: present in the graph, connected to nothing ---
+MATCH (n:Entity)
+WITH n.kind AS kind, COUNT { (n)-[:RELATES_TO]-() } AS deg
+WHERE deg = 0
+RETURN kind, count(*) AS isolated ORDER BY isolated DESC;
+// Gene 1800, Side Effect 33, Symptom 23, Compound 14, Anatomy 2, Disease 1
+// 1873 isolated nodes in total. The 1800 isolated genes are 8.6% of all genes:
+// named by some source database but carrying no edge any path could traverse.
+
+// --- Where MS sits among diseases by degree ---
+MATCH (d:Entity {kind:'Disease'})
+WITH d, COUNT { (d)-[:RELATES_TO]-() } AS deg
+RETURN percentileCont(deg, 0.25) AS p25, percentileCont(deg, 0.5) AS median,
+       percentileCont(deg, 0.75) AS p75, max(deg) AS dmax;
+// p25 65, median 151, p75 444, max 1159
+
+MATCH (d:Entity {name:'multiple sclerosis'})
+RETURN COUNT { (d)-[:RELATES_TO]-() } AS degree;
+// 317: above the median, below the upper quartile. Moderately well studied.
+
+// --- Everything the graph knows about MS, broken down by relation ---
+MATCH (d:Entity {kind:'Disease', name:'multiple sclerosis'})-[r:RELATES_TO]-(n:Entity)
+RETURN r.metaedge AS metaedge, n.kind AS kind, count(*) AS edges
+ORDER BY edges DESC;
+// DaG Gene 150, DpS Symptom 78, DlA Anatomy 39, CpD Compound 22,
+// DdG Gene 16, CtD Compound 11, DrD Disease 1
+// 317 edges to 316 distinct neighbours.
+
+// --- The 11 compounds that treat MS ---
+MATCH (c:Entity)-[:RELATES_TO {metaedge:'CtD'}]->(:Entity {name:'multiple sclerosis'})
+RETURN c.name AS compound ORDER BY compound;
+// Azathioprine, Betamethasone, Cladribine, Dexamethasone, Fingolimod, Methotrexate,
+// Methylprednisolone, Mitoxantrone, Prednisolone, Prednisone, Triamcinolone
+// Eight of the eleven are broad immunosuppressants or corticosteroids used across
+// many autoimmune diseases. Only fingolimod, cladribine and mitoxantrone are
+// specific to MS.
+
+// --- How wide is the similarity route for MS? ---
+MATCH (:Entity {name:'multiple sclerosis'})-[:RELATES_TO {metaedge:'DrD'}]-(o:Entity)
+RETURN o.name AS similar_disease;
+// amyotrophic lateral sclerosis, and nothing else.
+
+MATCH (c:Entity)-[:RELATES_TO {metaedge:'CtD'}]->(:Entity {name:'amyotrophic lateral sclerosis'})
+RETURN c.name AS compound;
+// Riluzole, and nothing else.
+//
+// So the entire CtDrD feature, for all 387 candidate compounds scored against MS,
+// rests on one path: Riluzole treats ALS, ALS resembles MS. A feature that scores
+// AUROC 0.692 across the whole table can be near-useless for a specific disease.
+
+// --- How common is that? ---
+MATCH (a:Entity {kind:'Disease'})
+WITH a, COUNT { (a)-[:RELATES_TO {metaedge:'DrD'}]-() } AS k
+WHERE k <= 1
+RETURN k, count(*) AS diseases ORDER BY k;
+// 0 neighbours: 8 diseases.  1 neighbour: 8 diseases.
+// 16 of 137 diseases have a similarity route that is one path wide or absent.
