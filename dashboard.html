@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hetionet v1.0: Exploratory Analysis</title>
+<meta name="claude:search" content="An exploratory data analysis dashboard for the Hetionet v1.0 biomedical knowledge graph, covering 47,031 nodes and 2,250,197 relationships loaded in Neo4j. It walks through graph scale and composition, degree structure and hub concentration, the sparse drug treatment layer, whether gene-level biology separates true treatments from non-treatments, and a diagnostic showing how much apparent predictive power comes from node degree alone. Charts are horizontal bar charts with hover tooltips and toggleable data tables, in light and dark mode. Resembles a data science report or analytics dashboard.">
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-0: #f7f7f5;
+    --surface-1: #ffffff;
+    --surface-2: #f0f0ee;
+    --border:    #e0e0dc;
+    --border-strong: #c9c9c3;
+    --text-primary:   #191919;
+    --text-secondary: #666666;
+    --text-tertiary:  #8a8a85;
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #00b894;
+    --track:    #ebebe8;
+    --accent-soft: #e8f1fc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-0: #141413;
+      --surface-1: #191919;
+      --surface-2: #232322;
+      --border:    #333331;
+      --border-strong: #474745;
+      --text-primary:   #efefef;
+      --text-secondary: #9c9c9c;
+      --text-tertiary:  #7a7a78;
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --series-3: #00a888;
+      --track:    #2b2b2a;
+      --accent-soft: #15283f;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+      color-scheme: dark;
+      --surface-0: #141413;
+      --surface-1: #191919;
+      --surface-2: #232322;
+      --border:    #333331;
+      --border-strong: #474745;
+      --text-primary:   #efefef;
+      --text-secondary: #9c9c9c;
+      --text-tertiary:  #7a7a78;
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --series-3: #00a888;
+      --track:    #2b2b2a;
+      --accent-soft: #15283f;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--surface-0);
+    color: var(--text-primary);
+    font-family: ui-sans-serif, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px 96px; }
+
+  header.top {
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-1);
+    padding: 40px 0 28px;
+    margin-bottom: 36px;
+  }
+  header.top .wrap { padding-bottom: 0; }
+  .eyebrow {
+    font-size: 12px; letter-spacing: .09em; text-transform: uppercase;
+    color: var(--text-tertiary); font-weight: 600; margin: 0 0 10px;
+  }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 10px; letter-spacing: -0.02em; font-weight: 650; }
+  .sub { color: var(--text-secondary); margin: 0; max-width: 72ch; }
+  .meta-line { margin-top: 16px; font-size: 13px; color: var(--text-tertiary); }
+
+  .theme-btn {
+    position: absolute; top: 20px; right: 24px;
+    background: var(--surface-2); color: var(--text-secondary);
+    border: 1px solid var(--border); border-radius: 7px;
+    padding: 6px 11px; font-size: 12.5px; cursor: pointer; font-family: inherit;
+  }
+  .theme-btn:hover { color: var(--text-primary); border-color: var(--border-strong); }
+
+  h2 {
+    font-size: 13px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--text-tertiary); font-weight: 650;
+    margin: 56px 0 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  h2:first-of-type { margin-top: 8px; }
+  .lede { font-size: 17px; line-height: 1.5; margin: 18px 0 22px; max-width: 74ch; letter-spacing: -0.005em; }
+  p { max-width: 74ch; }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 14px; margin: 22px 0 10px; }
+  .tile {
+    background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 11px; padding: 16px 17px;
+  }
+  .tile .k { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-tertiary); font-weight: 600; }
+  .tile .v { font-size: 27px; font-weight: 650; letter-spacing: -0.025em; margin: 5px 0 2px; font-variant-numeric: tabular-nums; }
+  .tile .d { font-size: 13px; color: var(--text-secondary); line-height: 1.4; }
+
+  figure {
+    margin: 26px 0 0; background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 11px; padding: 18px 20px 16px;
+  }
+  figcaption { margin: 0 0 4px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+  .figsub { font-size: 13.5px; color: var(--text-secondary); margin: 0 0 16px; max-width: 76ch; }
+
+  .chart { display: flex; flex-direction: column; gap: 2px; }
+  .row { display: grid; grid-template-columns: var(--labw, 190px) 1fr; align-items: center; gap: 12px; min-height: 24px; }
+  .rlab { font-size: 13px; color: var(--text-secondary); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rtrack { position: relative; display: flex; align-items: center; gap: 9px; }
+  .rbar {
+    height: 15px; border-radius: 0 4px 4px 0; min-width: 2px;
+    background: var(--series-1); transition: width .5s cubic-bezier(.2,.7,.3,1);
+  }
+  .rval { font-size: 12.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .row:hover .rlab, .row:hover .rval { color: var(--text-primary); }
+
+  .grouped .rtrack { flex-direction: column; align-items: stretch; gap: 2px; }
+  .grouped .gsub { display: flex; align-items: center; gap: 9px; }
+  .grouped .row { min-height: 40px; }
+
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; margin: 0 0 14px; font-size: 13px; color: var(--text-secondary); }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+  .tbtn {
+    background: none; border: 1px solid var(--border); color: var(--text-tertiary);
+    border-radius: 6px; padding: 3px 9px; font-size: 11.5px; cursor: pointer;
+    font-family: inherit; margin-top: 14px;
+  }
+  .tbtn:hover { color: var(--text-primary); border-color: var(--border-strong); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 12px; }
+  th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); }
+  th { color: var(--text-tertiary); font-weight: 600; font-size: 11.5px; letter-spacing: .05em; text-transform: uppercase; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 0; }
+  [hidden] { display: none !important; }
+
+  .callout {
+    border-left: 3px solid var(--series-1); background: var(--accent-soft);
+    border-radius: 0 9px 9px 0; padding: 14px 18px; margin: 24px 0 0;
+  }
+  .callout p { margin: 0; font-size: 14.5px; }
+  .callout p + p { margin-top: 9px; }
+  .callout strong { font-weight: 650; }
+
+  code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .91em;
+         background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+
+  #tip {
+    position: fixed; pointer-events: none; opacity: 0; transition: opacity .12s;
+    background: var(--surface-1); border: 1px solid var(--border-strong);
+    border-radius: 8px; padding: 8px 11px; font-size: 12.5px; max-width: 280px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.14); z-index: 50; line-height: 1.45;
+  }
+  #tip .tt { font-weight: 650; display: block; margin-bottom: 2px; }
+  #tip .tv { color: var(--text-secondary); }
+
+  footer { margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--border);
+           font-size: 13px; color: var(--text-tertiary); }
+  footer a { color: var(--series-1); }
+  @media (max-width: 680px) {
+    .row { grid-template-columns: 112px 1fr; }
+    h1 { font-size: 24px; }
+    .wrap { padding: 0 16px 64px; }
+  }
+</style>
+</head>
+<body class="viz-root">
+<button class="theme-btn" id="themeBtn">Dark</button>
+
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Exploratory analysis</p>
+    <h1>Hetionet v1.0: what the graph actually contains</h1>
+    <p class="sub">A pass over all 47,031 nodes and 2,250,197 relationships in the local Neo4j
+      instance, asking what structure the graph has, where the drug repurposing signal could
+      plausibly live, and how much of an apparent signal is really just node degree.</p>
+    <p class="meta-line">Every figure below comes from a Cypher query in
+      <code>src/exploratory_queries.cypher</code> or from a committed feature table. Hetionet v1.0 is
+      loaded as a single <code>:Entity</code> label with a <code>kind</code> property.</p>
+  </div>
+</header>
+
+<div class="wrap">
+
+<h2>1. Scale and composition</h2>
+<p class="lede">Hetionet is not a balanced graph. It is a gene graph with a thin clinical layer
+  attached, and almost everything else in this analysis follows from that.</p>
+
+<div class="tiles">
+  <div class="tile"><div class="k">Nodes</div><div class="v">47,031</div><div class="d">across 11 types</div></div>
+  <div class="tile"><div class="k">Relationships</div><div class="v">2,250,197</div><div class="d">across 24 metaedges</div></div>
+  <div class="tile"><div class="k">Edges touching a gene</div><div class="v">93.1%</div><div class="d">2,095,091 of 2,250,197</div></div>
+  <div class="tile"><div class="k">Treatment edges</div><div class="v">755</div><div class="d">0.034% of all edges</div></div>
+</div>
+
+<figure>
+  <figcaption>Nodes by type</figcaption>
+  <p class="figsub">Log scale. Genes are 44.5% of all nodes. Diseases, the thing we actually want to
+    predict for, are 137 nodes, which is 0.3%.</p>
+  <div class="chart" id="c-nodekinds"></div>
+  <button class="tbtn" data-table="t-nodekinds">Show data</button>
+  <div id="t-nodekinds" hidden></div>
+</figure>
+
+<figure>
+  <figcaption>All 24 metaedges by count</figcaption>
+  <p class="figsub">Log scale. Gene annotation edges and tissue expression edges alone account for
+    nearly half the graph. The compound-disease and disease-disease metaedges that carry clinical
+    meaning sit at the very bottom.</p>
+  <div class="chart" id="c-metaedges" style="--labw: 200px"></div>
+  <button class="tbtn" data-table="t-metaedges">Show data</button>
+  <div id="t-metaedges" hidden></div>
+</figure>
+
+<div class="callout">
+  <p><strong>Read this as a ratio.</strong> There are 2,980 edges in the graph for every one
+    treatment edge. Any method learning from Hetionet is looking for 755 needles in a 2.25 million
+    edge haystack, and the hay is overwhelmingly gene annotation.</p>
+</div>
+
+<h2>2. Degree structure</h2>
+<p class="lede">The degree distribution is heavy tailed in the usual way, but one node type behaves
+  completely differently from the rest, and it is the reason degree damping is not optional.</p>
+
+<figure>
+  <figcaption>Degree distribution, by order of magnitude</figcaption>
+  <p class="figsub">Most nodes have fewer than 100 connections. 147 nodes have more than 1,000.</p>
+  <div class="chart" id="c-deghist" style="--labw: 150px"></div>
+  <button class="tbtn" data-table="t-deghist">Show data</button>
+  <div id="t-deghist" hidden></div>
+</figure>
+
+<figure>
+  <figcaption>Median against maximum degree, per node type</figcaption>
+  <p class="figsub">Log scale, so both fit together. For most types the gap is a factor of tens. For
+    Anatomy it is a factor of 1,592: the median anatomy node has 15 edges, and testis has 23,879.</p>
+  <div class="legend">
+    <span><i class="swatch" style="background: var(--series-1)"></i> Median degree</span>
+    <span><i class="swatch" style="background: var(--series-2)"></i> Maximum degree</span>
+  </div>
+  <div class="chart grouped" id="c-degkind" style="--labw: 180px"></div>
+  <button class="tbtn" data-table="t-degkind">Show data</button>
+  <div id="t-degkind" hidden></div>
+</figure>
+
+<figure>
+  <figcaption>The twelve highest-degree nodes in the graph</figcaption>
+  <p class="figsub">Every one is an anatomy node. None is biologically specific: they are tissues
+    where a great many genes happen to have been measured as expressed.</p>
+  <div class="chart" id="c-hubs" style="--labw: 160px"></div>
+  <button class="tbtn" data-table="t-hubs">Show data</button>
+  <div id="t-hubs" hidden></div>
+</figure>
+
+<div class="callout">
+  <p><strong>Why this matters for scoring.</strong> A raw path count between a compound and a
+    disease would be dominated by whichever paths happen to pass through testis, brain, or the gene
+    UBC, which has 9,372 edges. Those paths are not evidence of a biological relationship. They are
+    evidence that the node is well measured.</p>
+  <p>This is exactly what the degree-weighted path count is for. Dividing each path by the product
+    of its endpoint degrees raised to 0.4 makes a path through a hub worth a fraction of a path
+    through a specific node. Any knowledge graph with a measurement-driven layer like this one needs
+    the same correction.</p>
+</div>
+
+<h2>3. The treatment layer</h2>
+<p class="lede">755 treatment edges connect 387 compounds to 77 diseases. That restricted space,
+  rather than all 1,552 compounds and 137 diseases, is the only place a repurposing model can
+  honestly be trained and tested.</p>
+
+<div class="tiles">
+  <div class="tile"><div class="k">Prediction space</div><div class="v">29,799</div><div class="d">387 compounds times 77 diseases</div></div>
+  <div class="tile"><div class="k">Density</div><div class="v">2.53%</div><div class="d">755 of 29,799 pairs are treatments</div></div>
+  <div class="tile"><div class="k">Median per disease</div><div class="v">7</div><div class="d">max 68, hypertension</div></div>
+  <div class="tile"><div class="k">Median per compound</div><div class="v">1</div><div class="d">max 19, methotrexate</div></div>
+</div>
+
+<figure>
+  <figcaption>Treatments per disease, top 15</figcaption>
+  <p class="figsub">Heavily concentrated. The top 10% of diseases hold 34.4% of all treatment edges,
+    and the Gini coefficient across diseases is 0.51.</p>
+  <div class="chart" id="c-tdis" style="--labw: 200px"></div>
+  <button class="tbtn" data-table="t-tdis">Show data</button>
+  <div id="t-tdis" hidden></div>
+</figure>
+
+<figure>
+  <figcaption>Diseases treated per compound, top 15</figcaption>
+  <p class="figsub">The top of this list is less a list of versatile drugs than a list of broad
+    immunosuppressants and cytotoxics. Seven of the top eleven are corticosteroids.</p>
+  <div class="chart" id="c-tcomp" style="--labw: 200px"></div>
+  <button class="tbtn" data-table="t-tcomp">Show data</button>
+  <div id="t-tcomp" hidden></div>
+</figure>
+
+<div class="callout">
+  <p><strong>A structural catch.</strong> The median compound in this space treats exactly one
+    disease, and 258 of the 755 positive pairs involve a compound whose only treatment is that one
+    pair. That single fact breaks a popular baseline, as section 5 shows.</p>
+  <p>Separately, the 390 palliative edges (<code>CpD</code>) and the 755 therapeutic edges
+    (<code>CtD</code>) do not overlap at all. No compound-disease pair carries both. They are
+    disjoint claims, not graded ones.</p>
+</div>
+
+<h2>4. Does gene-level biology separate treatments from non-treatments?</h2>
+<p class="lede">This is the question the whole graph exists to answer. The simplest test: for a
+  given compound and disease, does the compound bind a gene that the disease is associated with?</p>
+
+<div class="tiles">
+  <div class="tile"><div class="k">Treatment pairs sharing a gene</div><div class="v">61.5%</div><div class="d">464 of 755</div></div>
+  <div class="tile"><div class="k">Non-treatment pairs sharing a gene</div><div class="v">24.0%</div><div class="d">6,978 of 29,044</div></div>
+  <div class="tile"><div class="k">Enrichment</div><div class="v">2.6x</div><div class="d">real, but far from decisive</div></div>
+</div>
+
+<figure>
+  <figcaption>Metapath coverage, by class</figcaption>
+  <p class="figsub">The share of pairs with any path at all, split by class. A feature can only help
+    where it is nonzero, so coverage caps what each one can contribute.</p>
+  <div class="legend">
+    <span><i class="swatch" style="background: var(--series-1)"></i> Treatment pairs with a path</span>
+    <span><i class="swatch" style="background: var(--series-2)"></i> Non-treatment pairs with a path</span>
+  </div>
+  <div class="chart grouped" id="c-cov" style="--labw: 150px"></div>
+  <button class="tbtn" data-table="t-cov">Show data</button>
+  <div id="t-cov" hidden></div>
+</figure>
+
+<figure>
+  <figcaption>AUROC of each metapath used alone</figcaption>
+  <p class="figsub">Bars start at 0.5, which is chance. Two of the four gene metapaths are
+    essentially dead.</p>
+  <div class="chart" id="c-auc" style="--labw: 150px"></div>
+  <button class="tbtn" data-table="t-auc">Show data</button>
+  <div id="t-auc" hidden></div>
+</figure>
+
+<div class="callout">
+  <p><strong>The differential expression metapaths carry nothing.</strong>
+    <code>CbGdD</code>, compound binds a gene the disease downregulates, scores 0.505 alone.
+    <code>CbGuD</code> scores 0.517. The mean feature values are the same to three significant
+    figures in both classes: 0.000643 against 0.000642 for <code>CbGdD</code>.</p>
+  <p>Binding paired with association (<code>CbGaD</code>, 0.717) and compound downregulation paired
+    with association (<code>CdGaD</code>, 0.599) are where the mechanistic signal actually lives.
+    Which genes a disease shifts the expression of, on its own, does not say which drug will treat
+    it.</p>
+</div>
+
+<h2>5. The degree trap</h2>
+<p class="lede">The most instructive result here is a negative one. A model that uses no biology at
+  all, only how many treatments each compound and disease already has, looks strong until you stop
+  letting it count the answer.</p>
+
+<figure>
+  <figcaption>AUROC of the degree prior under progressively honest evaluation</figcaption>
+  <p class="figsub">The prior is simply (treatments the compound has) times (treatments the disease
+    has). Each bar removes one more way of seeing the edge being predicted. Bars start at 0.5.</p>
+  <div class="chart" id="c-prior" style="--labw: 240px"></div>
+  <button class="tbtn" data-table="t-prior">Show data</button>
+  <div id="t-prior" hidden></div>
+</figure>
+
+<div class="callout">
+  <p><strong>0.851 down to 0.500.</strong> Counting the focal edge in its own degrees gives the
+    prior an AUROC of 0.851. Removing that single edge drops it to 0.550. Under a strict disease
+    holdout it is exactly 0.500, and not by coincidence: a held-out disease has no treatment edges
+    left in the training folds, so its prior is zero for every candidate compound and every pair
+    ties.</p>
+  <p>Part of the 0.851 to 0.550 fall is an artifact worth naming. Because the median compound
+    treats one disease, leave-one-out zeroes the prior for 258 positives outright. Restricted to
+    compounds with at least three treatments, where that cannot happen, the prior goes from 0.791
+    to 0.722 instead. The leak is smaller there but still real.</p>
+</div>
+
+<figure>
+  <figcaption>Where the prior's signal lives, with the focal edge removed</figcaption>
+  <p class="figsub">The same leave-one-out correction applied to each side of the prior separately.
+    Bars start at 0.49.</p>
+  <div class="chart" id="c-priorsplit" style="--labw: 240px"></div>
+  <button class="tbtn" data-table="t-priorsplit">Show data</button>
+  <div id="t-priorsplit" hidden></div>
+</figure>
+
+<div class="callout">
+  <p><strong>The two sides are not alike.</strong> Disease popularity, focal edge removed, still
+    reaches 0.731. Compound promiscuity reaches 0.499, which is chance to three decimal places.
+    "This disease is well studied" is predictive. "This drug treats a lot of things" is not, once
+    you stop counting the treatment you are trying to predict.</p>
+</div>
+
+<h2>6. What this leaves standing</h2>
+<p class="lede">Put sections 4 and 5 together and the useful claim is narrow, but it is real.</p>
+
+<figure>
+  <figcaption>Under a strict disease holdout, five folds grouped by disease</figcaption>
+  <p class="figsub">The comparison that matters: what the gene metapaths achieve in exactly the
+    setting where the degree prior achieves nothing. Bars start at 0.5.</p>
+  <div class="chart" id="c-final" style="--labw: 260px"></div>
+  <button class="tbtn" data-table="t-final">Show data</button>
+  <div id="t-final" hidden></div>
+</figure>
+
+<div class="callout">
+  <p><strong>0.728 against a prior pinned at 0.500.</strong> When a disease is held out entirely its
+    treatment history is gone, so popularity cannot help. Gene-mediated paths still rank its true
+    treatments above its non-treatments at 0.728, and adding the per-fold masked disease similarity
+    feature brings that to 0.833.</p>
+  <p>That is the defensible claim from this replication: the gene-level biology in Hetionet carries
+    predictive signal for a disease the model has never seen, and that signal is not a restatement
+    of how well studied the disease is. It is a much smaller claim than the headline numbers in the
+    original paper, and it is the one that survives the checks above.</p>
+</div>
+
+<h2>7. What I would check next</h2>
+<p>Three things follow directly from the analysis above, in the order I would do them.</p>
+<ol>
+  <li><strong>The permuted-graph null.</strong> Five degree-preserving permutations of Hetionet,
+    recomputing each metapath on each, gives a per-metapath baseline that holds degree fixed.
+    Section 5 shows degree is the main confounder here, so this is the highest-value remaining
+    check. It would also say whether <code>CbGaD</code>'s 0.717 is mechanism or measurement.</li>
+  <li><strong>Longer metapaths.</strong> All six used here are length 2. The original enumerated
+    1,206 metapaths up to length 4. Given that <code>CbGdD</code> and <code>CbGuD</code> are dead at
+    length 2, the interesting question is whether expression information becomes useful when routed
+    through a pathway or a biological process rather than used directly.</li>
+  <li><strong>Precision at a usable depth.</strong> AUROC over 29,799 pairs is not how anyone would
+    use this. Precision in the top 20 compounds per disease is, and with 2.53% base density that
+    number will be far less flattering than the AUROCs here.</li>
+</ol>
+
+<footer>
+  <p>Hetionet v1.0, Himmelstein et al., <em>Systematic integration of biomedical knowledge
+    prioritizes drugs for repurposing</em>, eLife 2017;6:e26726. Graph and data from
+    <a href="https://github.com/hetio/hetionet">github.com/hetio/hetionet</a>.
+    Analysis code and queries:
+    <a href="https://github.com/Joana-Mansa/hetionet-rephetio-replication">hetionet-rephetio-replication</a>.</p>
+</footer>
+
+</div>
+<div id="tip" role="status" aria-live="polite"></div>
+
+<script>
+const DATA = {
+  nodekinds: [["Gene",20945],["Biological Process",11381],["Side Effect",5734],["Molecular Function",2884],["Pathway",1822],["Compound",1552],["Cellular Component",1391],["Symptom",438],["Anatomy",402],["Pharmacologic Class",345],["Disease",137]],
+  metaedges: [["GpBP",559504,"Gene participates in Biological Process"],["AeG",526407,"Anatomy expresses Gene"],["Gr>G",265672,"Gene regulates Gene"],["GiG",147164,"Gene interacts Gene"],["CcSE",138944,"Compound causes Side Effect"],["AdG",102240,"Anatomy downregulates Gene"],["AuG",97848,"Anatomy upregulates Gene"],["GpMF",97222,"Gene participates in Molecular Function"],["GpPW",84372,"Gene participates in Pathway"],["GpCC",73566,"Gene participates in Cellular Component"],["GcG",61690,"Gene covaries Gene"],["CdG",21102,"Compound downregulates Gene"],["CuG",18756,"Compound upregulates Gene"],["DaG",12623,"Disease associates Gene"],["CbG",11571,"Compound binds Gene"],["DuG",7731,"Disease upregulates Gene"],["DdG",7623,"Disease downregulates Gene"],["CrC",6486,"Compound resembles Compound"],["DlA",3602,"Disease localises to Anatomy"],["DpS",3357,"Disease presents Symptom"],["PCiC",1029,"Pharmacologic Class includes Compound"],["CtD",755,"Compound treats Disease"],["DrD",543,"Disease resembles Disease"],["CpD",390,"Compound palliates Disease"]],
+  deghist: [["1 to 9",16277],["10 to 99",18904],["100 to 999",11703],["1,000 to 9,999",109],["10,000 and above",38]],
+  degkind: [["Anatomy",15,23879,402],["Gene",82,9372,20945],["Compound",75,1140,1552],["Disease",151,1159,137],["Pathway",23,1956,1822],["Cellular Component",9,1000,1391],["Biological Process",10,999,11381],["Molecular Function",6,955,2884],["Side Effect",3,932,5734],["Symptom",5,49,438],["Pharmacologic Class",1,22,345]],
+  hubs: [["testis",23879],["brain",23633],["adrenal gland",23125],["blood",20791],["heart",19698],["liver",19448],["lung",17968],["cerebellum",17304],["thyroid gland",17106],["lymph node",16910],["adipose tissue",16723],["pituitary gland",15971]],
+  tdis: [["hypertension",68],["hematologic cancer",51],["asthma",37],["breast cancer",29],["coronary artery disease",28],["epilepsy syndrome",25],["type 2 diabetes mellitus",22],["glaucoma",21],["prostate cancer",21],["psoriasis",21],["lung cancer",16],["ulcerative colitis",16],["atopic dermatitis",16],["rheumatoid arthritis",15],["allergic rhinitis",15]],
+  tcomp: [["Methotrexate",19],["Doxorubicin",17],["Prednisone",15],["Epirubicin",14],["Prednisolone",13],["Triamcinolone",12],["Dexamethasone",11],["Betamethasone",11],["Etoposide",11],["Dactinomycin",10],["Methylprednisolone",10],["Docetaxel",9],["Carboplatin",9],["Cisplatin",8],["Hydrocortisone",8]],
+  cov: [["CbGaD",0.6146,0.2403],["CdGaD",0.3391,0.1487],["CbGuD",0.0742,0.0410],["CbGdD",0.0649,0.0540],["CrCtD",0.5179,0.0254],["CtDrD",0.4477,0.0702]],
+  auc: [["CrCtD",0.749],["CbGaD",0.717],["CtDrD",0.692],["CdGaD",0.599],["CbGuD",0.517],["CbGdD",0.505]],
+  prior: [["Counting the focal edge",0.851],["Focal edge removed",0.550],["Strict disease holdout",0.500]],
+  priorsplit: [["Disease popularity alone",0.731],["Both sides combined",0.550],["Compound promiscuity alone",0.499]],
+  final: [["Gene metapaths plus masked CtDrD",0.833],["Gene metapaths only",0.728],["Degree prior",0.500]]
+};
+
+const fmtN = n => n.toLocaleString("en-US");
+const fmtP = n => (n * 100).toFixed(1) + "%";
+const fmt3 = n => n.toFixed(3);
+
+const tip = document.getElementById("tip");
+function attachTip(el, title, value) {
+  el.addEventListener("mouseenter", () => {
+    tip.innerHTML = '<span class="tt"></span><span class="tv"></span>';
+    tip.querySelector(".tt").textContent = title;
+    tip.querySelector(".tv").textContent = value;
+    tip.style.opacity = "1";
+  });
+  el.addEventListener("mousemove", e => {
+    const r = tip.getBoundingClientRect();
+    let x = e.clientX + 14, y = e.clientY + 16;
+    if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 14;
+    if (y + r.height > innerHeight - 8) y = e.clientY - r.height - 14;
+    tip.style.left = x + "px";
+    tip.style.top = y + "px";
+  });
+  el.addEventListener("mouseleave", () => { tip.style.opacity = "0"; });
+}
+
+// Single-series horizontal bars.
+// opts: scale "log" | undefined, color, fmt, floor (baseline for the value axis)
+function bars(sel, rows, opts = {}) {
+  const el = document.getElementById(sel);
+  const fmt = opts.fmt || fmtN;
+  const color = opts.color || "var(--series-1)";
+  const vals = rows.map(r => r[1]);
+  const floor = opts.floor !== undefined ? opts.floor : 0;
+  const max = Math.max(...vals);
+  const lo = Math.log10(Math.max(1, Math.min(...vals) / 2));
+  const hi = Math.log10(max);
+  const width = v => opts.scale === "log"
+    ? Math.max(1.2, ((Math.log10(Math.max(v, 1)) - lo) / (hi - lo)) * 100)
+    : Math.max(0.6, ((v - floor) / (max - floor)) * 100);
+  el.innerHTML = "";
+  rows.forEach(([label, value, note]) => {
+    const row = document.createElement("div");
+    row.className = "row";
+    const lab = document.createElement("div");
+    lab.className = "rlab";
+    lab.textContent = label;
+    const track = document.createElement("div");
+    track.className = "rtrack";
+    const bar = document.createElement("div");
+    bar.className = "rbar";
+    bar.style.background = color;
+    bar.style.width = "0%";
+    const val = document.createElement("div");
+    val.className = "rval";
+    val.textContent = fmt(value);
+    track.append(bar, val);
+    row.append(lab, track);
+    el.append(row);
+    requestAnimationFrame(() => { bar.style.width = width(value) + "%"; });
+    attachTip(row, label, (note ? note + " — " : "") + fmt(value));
+  });
+}
+
+// Two-series grouped bars. rows: [label, v1, v2]
+function grouped(sel, rows, opts = {}) {
+  const el = document.getElementById(sel);
+  const fmt = opts.fmt || fmtN;
+  const max = Math.max(...rows.flatMap(r => [r[1], r[2]]));
+  const width = v => opts.scale === "log"
+    ? Math.max(1.2, (Math.log10(Math.max(v, 1)) / Math.log10(max)) * 100)
+    : Math.max(0.6, (v / max) * 100);
+  el.innerHTML = "";
+  rows.forEach(([label, v1, v2]) => {
+    const row = document.createElement("div");
+    row.className = "row";
+    const lab = document.createElement("div");
+    lab.className = "rlab";
+    lab.textContent = label;
+    const track = document.createElement("div");
+    track.className = "rtrack";
+    [[v1, "var(--series-1)"], [v2, "var(--series-2)"]].forEach(([v, c]) => {
+      const g = document.createElement("div");
+      g.className = "gsub";
+      const bar = document.createElement("div");
+      bar.className = "rbar";
+      bar.style.background = c;
+      bar.style.width = "0%";
+      const val = document.createElement("div");
+      val.className = "rval";
+      val.textContent = fmt(v);
+      g.append(bar, val);
+      track.append(g);
+      requestAnimationFrame(() => { bar.style.width = width(v) + "%"; });
+    });
+    row.append(lab, track);
+    el.append(row);
+    attachTip(row, label, opts.t1 + ": " + fmt(v1) + "   " + opts.t2 + ": " + fmt(v2));
+  });
+}
+
+function table(id, headers, rows) {
+  const host = document.getElementById(id);
+  const t = document.createElement("table");
+  const thead = document.createElement("thead");
+  const htr = document.createElement("tr");
+  headers.forEach((h, i) => {
+    const th = document.createElement("th");
+    if (i) th.className = "num";
+    th.textContent = h;
+    htr.append(th);
+  });
+  thead.append(htr);
+  const tb = document.createElement("tbody");
+  rows.forEach(r => {
+    const tr = document.createElement("tr");
+    r.forEach((c, i) => {
+      const td = document.createElement("td");
+      if (i) td.className = "num";
+      td.textContent = c;
+      tr.append(td);
+    });
+    tb.append(tr);
+  });
+  t.append(thead, tb);
+  host.innerHTML = "";
+  host.append(t);
+}
+
+document.querySelectorAll(".tbtn").forEach(b => {
+  b.addEventListener("click", () => {
+    const t = document.getElementById(b.dataset.table);
+    const open = !t.hidden;
+    t.hidden = open;
+    b.textContent = open ? "Show data" : "Hide data";
+  });
+});
+
+bars("c-nodekinds", DATA.nodekinds, { scale: "log" });
+table("t-nodekinds", ["Node type", "Count", "Share"],
+  DATA.nodekinds.map(([k, v]) => [k, fmtN(v), ((v / 47031) * 100).toFixed(1) + "%"]));
+
+bars("c-metaedges", DATA.metaedges, { scale: "log" });
+table("t-metaedges", ["Metaedge", "Meaning", "Count"],
+  DATA.metaedges.map(([k, v, d]) => [k, d, fmtN(v)]));
+
+bars("c-deghist", DATA.deghist);
+table("t-deghist", ["Degree range", "Nodes"], DATA.deghist.map(([k, v]) => [k, fmtN(v)]));
+
+grouped("c-degkind", DATA.degkind.map(([k, m, x]) => [k, m, x]),
+  { scale: "log", t1: "Median", t2: "Max" });
+table("t-degkind", ["Node type", "Nodes", "Median degree", "Max degree", "Max over median"],
+  DATA.degkind.map(([k, m, x, n]) => [k, fmtN(n), fmtN(m), fmtN(x), Math.round(x / m) + "x"]));
+
+bars("c-hubs", DATA.hubs);
+table("t-hubs", ["Node", "Type", "Degree"], DATA.hubs.map(([k, v]) => [k, "Anatomy", fmtN(v)]));
+
+bars("c-tdis", DATA.tdis);
+table("t-tdis", ["Disease", "Treatments"], DATA.tdis.map(([k, v]) => [k, v]));
+
+bars("c-tcomp", DATA.tcomp, { color: "var(--series-3)" });
+table("t-tcomp", ["Compound", "Diseases treated"], DATA.tcomp.map(([k, v]) => [k, v]));
+
+grouped("c-cov", DATA.cov, { fmt: fmtP, t1: "Treatment pairs", t2: "Non-treatment pairs" });
+table("t-cov", ["Metapath", "Treatment pairs with a path", "Non-treatment pairs with a path", "Ratio"],
+  DATA.cov.map(([k, a, b]) => [k, fmtP(a), fmtP(b), (a / b).toFixed(1) + "x"]));
+
+bars("c-auc", DATA.auc, { fmt: fmt3, floor: 0.5 });
+table("t-auc", ["Metapath", "AUROC alone"], DATA.auc.map(([k, v]) => [k, fmt3(v)]));
+
+bars("c-prior", DATA.prior, { fmt: fmt3, floor: 0.5, color: "var(--series-2)" });
+table("t-prior", ["Evaluation", "AUROC"], DATA.prior.map(([k, v]) => [k, fmt3(v)]));
+
+bars("c-priorsplit", DATA.priorsplit, { fmt: fmt3, floor: 0.49, color: "var(--series-2)" });
+table("t-priorsplit", ["Prior variant", "AUROC"], DATA.priorsplit.map(([k, v]) => [k, fmt3(v)]));
+
+bars("c-final", DATA.final, { fmt: fmt3, floor: 0.5 });
+table("t-final", ["Model", "AUROC under disease holdout"], DATA.final.map(([k, v]) => [k, fmt3(v)]));
+
+const btn = document.getElementById("themeBtn");
+const prefersDark = matchMedia("(prefers-color-scheme: dark)");
+const current = () => document.documentElement.dataset.theme || (prefersDark.matches ? "dark" : "light");
+const sync = () => { btn.textContent = current() === "dark" ? "Light" : "Dark"; };
+btn.addEventListener("click", () => {
+  document.documentElement.dataset.theme = current() === "dark" ? "light" : "dark";
+  sync();
+});
+prefersDark.addEventListener("change", sync);
+sync();
+</script>
+</body>
+</html>

@@ -206,6 +206,12 @@ model give 0.926 or 0.833 depending only on how the folds are drawn and when the
 features are computed. The number is a property of the protocol as much as the
 method, so quoting one without the other says very little.
 
+**The right baseline is a degree prior, not chance.** AUROC 0.728 only means
+something once you know what a model with no biology in it scores on the same
+split. I measured that, and the answer depends entirely on the protocol: 0.851,
+0.550 or exactly 0.500. The section below works through it, because it turned out
+to be the single most informative thing I did.
+
 ## How this compares to the original
 
 I want to be careful here, because the comparison is easy to get wrong, and I got
@@ -221,6 +227,36 @@ More tellingly, the paper reports that its degree-based **prior alone achieves
 AUROC 97.9%** on the same set, slightly *better* than the full model. Almost all
 of that headline number is explained by how well connected a compound and a
 disease are, before any mechanism is considered.
+
+I measured the same prior in my own setting, because it is the right yardstick
+for my 0.728. Defining it as (treatments the compound already has) times
+(treatments the disease already has) over my 29,799 pairs:
+
+| How the prior is scored | AUROC |
+| --- | --- |
+| Counting the focal edge in its own degrees | 0.851 |
+| Focal edge removed from both degrees | 0.550 |
+| Strict disease holdout, five folds grouped by disease | **0.500** |
+
+The last row is exact, and it is structural rather than coincidental: a held-out
+disease has no treatment edges left in any training fold, so its prior is zero
+for every candidate compound and every pair ties. Part of the fall from 0.851 to
+0.550 is an artifact worth naming, since the median compound treats exactly one
+disease and leave-one-out zeroes the prior for 258 of the 755 positives outright.
+Restricted to compounds with at least three treatments, where that cannot happen,
+the prior falls from 0.791 to 0.722 instead. Smaller, but still a real leak.
+
+Splitting the prior is more interesting than the total. With the focal edge
+removed, **disease popularity alone still scores 0.731, while compound
+promiscuity alone scores 0.499**, which is chance to three decimal places. "This
+disease is well studied" predicts treatments. "This drug treats many things" does
+not, once you stop counting the treatment you are trying to predict.
+
+This is the comparison that gives my headline number its meaning. Gene metapaths
+reach 0.728 in exactly the protocol where the degree prior is pinned at 0.500.
+Whatever the gene-mediated paths are capturing, it is not a restatement of how
+well studied the disease is, because under a disease holdout that information is
+simply gone.
 
 So 97.4% and my 0.833 are not measuring the same thing, and I should not claim to
 have come close to the paper or to have fallen short of it. The paper asks "can
