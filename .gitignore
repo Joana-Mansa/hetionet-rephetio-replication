@@ -1,0 +1,16 @@
+# credentials
+.env
+
+# virtualenvs
+.graph_cut/
+venv/
+.venv/
+
+# upstream Hetionet data (download separately, see README)
+*.tsv
+*.sif
+
+# python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/

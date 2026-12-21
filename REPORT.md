@@ -1,0 +1,277 @@
+# Replicating the Hetionet drug-repurposing method
+
+**Joana Owusu-Appiah**
+D&A MedLabs internship, December 2026
+
+## Why I did this
+
+Before working on a proprietary biomedical knowledge graph, I wanted to take a
+published knowledge-graph method all the way through on my own: load the graph,
+understand its shape, implement the scoring method, and validate it honestly.
+
+I chose Project Rephetio (Himmelstein et al., *Systematic integration of
+biomedical knowledge prioritizes drugs for repurposing*, eLife 2017) because it
+is well documented, the graph is public, and the method is conceptually simple
+enough that any gap between my results and theirs would be my own doing rather
+than a missing detail.
+
+The code is at
+[hetionet-rephetio-replication](https://github.com/Joana-Mansa/hetionet-rephetio-replication).
+Every number below regenerates from a committed CSV or a committed Cypher query.
+
+## The graph
+
+I loaded Hetionet v1.0 into a local Neo4j Desktop instance: **47,031 nodes of 11
+types and 2,250,197 relationships of 24 types**, integrated from 29 public
+databases. I stored every node under a single `:Entity` label with `kind` as a
+property, and every relationship as `:RELATES_TO` with the metaedge code as a
+property. That is not how Hetionet ships, but it lets one Cypher query serve
+every metapath, with only the metaedge parameter changing.
+
+I also pushed a filtered 14-metaedge clinical subgraph (21,646 nodes, 234,512
+edges) to Neo4j AuraDB, so the clinically relevant slice is reachable without a
+local database.
+
+What exploring it told me:
+
+- **The graph is overwhelmingly about genes.** Genes are 20,945 of 47,031 nodes
+  (44.5%), and metaedges touching a gene account for 2,095,091 of 2,250,197
+  relationships (93.1%). The two largest single metaedges are gene-participates-
+  biological-process (559,504) and anatomy-expresses-gene (526,407).
+- **Clinical edges are rare.** There are only 755 compound-treats-disease edges,
+  390 compound-palliates-disease, and 543 disease-resembles-disease. The thing I
+  wanted to predict is roughly 0.03% of the graph.
+- **The hubs are anatomical.** The ten highest-degree nodes are all Anatomy:
+  testis (23,879 edges), brain (23,633), adrenal gland (23,125), blood (20,791).
+  They are hubs because tissues express thousands of genes, not because they are
+  biologically central to disease. Any path-based score has to discount them, or
+  every prediction routes through "expressed in testis".
+- **Only a small corner of the graph is actually treatable.** Of 1,552 compounds
+  and 137 diseases, only **387 compounds and 77 diseases** carry any treatment
+  edge at all. This number mattered later.
+
+## The method
+
+A degree-weighted path count (DWPC) scores a compound-disease pair along a
+*metapath*, a typed route through the graph. I used six, all of length two:
+
+| Metapath | Reads as |
+| --- | --- |
+| `CbGaD` | compound **b**inds gene, gene **a**ssociated with disease |
+| `CbGdD` | compound binds gene, gene **d**ownregulated in disease |
+| `CbGuD` | compound binds gene, gene **u**pregulated in disease |
+| `CdGaD` | compound **d**ownregulates gene, gene associated with disease |
+| `CrCtD` | compound **r**esembles a compound that **t**reats the disease |
+| `CtDrD` | compound **t**reats a disease that **r**esembles this one |
+
+The first four are mechanistic: they explain *how* a drug might act. The last two
+are similarity-based: they say a drug looks like something that works, or already
+works on something similar.
+
+Each path contributes `1 / (product of its edge endpoints' degrees, each raised
+to 0.4)`, so paths through hubs are damped. The exponent 0.4 is the value the
+original study used. Crucially, the degree is scoped to the *metaedge being
+traversed*, not the node's total degree. Getting that scoping right is what makes
+the damping mean anything, and it is the part I was most careful about.
+
+I excluded the focal treatment edge from traversal, so a pair could never be
+scored using the very edge being predicted.
+
+## Checking my own first result
+
+My first run gave **AUROC 0.926** across five folds, cross-validated with whole
+diseases held out. I was pleased with it, and then I went looking for reasons it
+might be too good. I found two.
+
+**1. Two of my features were reading the answer sheet.** I had held out whole
+diseases so that no disease appeared in both training and test. But I computed
+all six features once, on the full graph, before splitting. `CrCtD` asks "does
+another compound treat this disease?", so for a held-out disease it was built
+from exactly the treatment edges I was claiming to hide. The disease holdout
+protected the model fit but not the feature construction.
+
+Thinking it through, `CrCtD` cannot be repaired under a disease holdout: *every*
+`CrCtD` path for a pair ends on a treatment edge into that same disease, so
+hiding the disease removes the feature rather than correcting it. The honest move
+is to drop it from the strict protocol, not to patch it. `CtDrD` is different: it
+uses the compound's treatments of *other* diseases, so it survives if I mask the
+held-out diseases out of it, which I did, per fold.
+
+**2. My negatives were too easy.** I had sampled negative pairs uniformly from
+all 1,552 compounds and all 137 diseases. But positives concentrate on
+well-studied drugs and diseases, so a random negative was usually an obscure
+compound with almost no edges. Between 79% and 97% of my feature values were
+exactly zero. Part of what my classifier had learned was "this compound has edges
+at all", which is not biology.
+
+The fix was to draw negatives only from compounds and diseases that appear in at
+least one treatment, which is the space where a prediction is even meaningful.
+That pool is 387 compounds by 77 diseases = **29,799 pairs**, of which 755 are
+treatments and **29,044 are negatives**.
+
+I later found that the original paper restricts its training set to pairs with a
+nonzero prior and reports exactly **755 positives and 29,044 negatives**. I had
+arrived at the paper's own training universe from a different direction, which
+was a reassuring sign that the reasoning was sound.
+
+## Results
+
+Final numbers use the full training universe: **all 29,799 pairs, 755 positives
+and 29,044 negatives**, the same set the original study fits on. Validation is
+five-fold with whole diseases held out, no treatment edge of a held-out disease
+informing any feature.
+
+| Strict disease holdout (final protocol) | AUROC | AUPRC | Baseline |
+| --- | --- | --- | --- |
+| Gene metapaths + masked `CtDrD` | **0.833** | 0.177 | 0.025 |
+| Gene metapaths only (mechanism alone) | **0.728** | 0.114 | 0.025 |
+
+| Pair-level CV, only the focal edge hidden (the paper's setting) | AUROC |
+| --- | --- |
+| All six metapaths | 0.893 |
+
+Average precision is the number that matters for a shortlist. At the real
+prevalence of treatments, about 1 pair in 40 is a treatment; ranked by this
+model, about 1 in 6 is. That is a sevenfold lift, and mechanism alone gives
+fourfold.
+
+### How I got from 0.926 to 0.833
+
+Each row changes exactly one thing from the row above, all under disease-grouped
+cross-validation:
+
+| | AUROC |
+| --- | --- |
+| 1. First pass: easy negatives, all six metapaths | 0.926 |
+| 2. Negatives restricted to treated compounds and diseases | 0.892 |
+| 3. `CrCtD` dropped (not available under a disease holdout) | 0.836 |
+| 4. `CtDrD` masked per fold **(strict protocol)** | 0.832 |
+
+About a third of what I lost came from easy negatives and nearly all the rest
+from the single feature that was reading held-out labels. The per-fold masking of
+`CtDrD` itself cost only 0.004. Moving from the 4,530-pair sample to the full
+29,799-pair universe then changed almost nothing (0.832 to 0.833), which is what
+should happen: AUROC does not depend on class balance, and it confirms the sample
+was representative.
+
+The mechanistic features move the same way for the same reason: gene metapaths
+alone go from 0.790 with easy negatives to 0.735 with honest ones, and the
+per-fold masking leaves them untouched, exactly as it should, since no gene
+metapath traverses a treatment edge. That invariance is a useful check that the
+masking is doing what I think it is and nothing more.
+
+Coefficients on the full universe:
+
+| Metapath | Coefficient |
+| --- | --- |
+| `CrCtD` | +0.594 |
+| `CbGaD` | +0.571 |
+| `CtDrD` | +0.475 |
+| `CdGaD` | +0.109 |
+| `CbGdD` | -0.053 |
+| `CbGuD` | +0.008 |
+
+## What I take from this
+
+**The mechanistic signal is real, and it is modest.** Four gene-mediated
+metapaths, with no access to drug or disease similarity and never having seen the
+test disease treated, reach AUROC 0.728 and raise average precision from 0.025 to
+0.114, a fourfold lift. That is genuine signal from graph structure alone. It is
+also a long way from a usable prediction, which is the honest framing: four in
+five of the top-ranked pairs would still be wrong.
+
+**Only two of the four gene metapaths carry anything.** With honest negatives,
+`CbGaD` (+0.571) and `CdGaD` (+0.109) keep positive weight, while `CbGuD` falls to
++0.008 and `CbGdD` goes slightly *negative*. The class means agree: `CbGdD`
+averages 0.000642 for non-treatments against 0.000643 for treatments, which is no
+difference at all. In my first run, with easy negatives, all six features looked
+positive and useful. The differential-expression metapaths were mostly reflecting
+which genes are well studied rather than which genes matter to the disease. I
+would not have seen this without changing the negatives.
+
+**Mechanism holds up better than it first appeared.** On the full universe
+`CbGaD` (+0.571) is essentially level with `CrCtD` (+0.594), the similarity
+feature that dominated my first run at +1.20. Once negatives are drawn from the
+space where a prediction is meaningful, direct drug-gene-disease evidence stands
+up to chemical similarity rather than being swamped by it.
+
+**Degree damping is doing real work.** With anatomy nodes carrying more than
+23,000 edges, an undamped path count would be a popularity contest. The
+per-metaedge degree scoping is the detail that makes the score about structure
+rather than fame, and it is the first thing I would check in any path-based
+scoring on another graph.
+
+**Validation design decides what a number means.** The same features and the same
+model give 0.926 or 0.833 depending only on how the folds are drawn and when the
+features are computed. The number is a property of the protocol as much as the
+method, so quoting one without the other says very little.
+
+## How this compares to the original
+
+I want to be careful here, because the comparison is easy to get wrong, and I got
+it wrong myself at first.
+
+The paper's headline **AUROC of 97.4%** is not a held-out cross-validation score.
+It is how well the model ranks the 755 known indications among all 209,168
+compound-disease pairs, with those treatment edges present in the graph the model
+was trained on. The paper does not report a cross-validated AUROC and does not
+state whether it held out pairs, compounds or diseases.
+
+More tellingly, the paper reports that its degree-based **prior alone achieves
+AUROC 97.9%** on the same set, slightly *better* than the full model. Almost all
+of that headline number is explained by how well connected a compound and a
+disease are, before any mechanism is considered.
+
+So 97.4% and my 0.833 are not measuring the same thing, and I should not claim to
+have come close to the paper or to have fallen short of it. The paper asks "can
+this model rank known treatments highly?". I asked "can this model recognise a
+treatment for a disease whose treatments it has never seen?". The second question
+is harder and, for repurposing, the more useful one.
+
+Where I am genuinely smaller than the paper is scale: they enumerated 1,206
+metapaths of length 2 to 4, found 709 significant against permuted graphs,
+computed 142, and finished with a 31-feature model. I used six metapaths, all of
+length 2. That is a difference of scale, not of design.
+
+## Limitations
+
+- **No permuted-graph baseline.** The paper derives five permuted hetnets and
+  uses them to test each metapath's AUROC against a degree-preserving null. I did
+  not do this, so I cannot separate "this metapath carries biological signal"
+  from "this metapath reflects degree structure". Given that their prior alone
+  scores 97.9%, this is the gap that matters most.
+- **Six metapaths, all length 2.** Length 3 and 4 metapaths are where most of the
+  original's enumeration lives.
+- **No prior-probability feature,** so my model is not directly comparable to
+  theirs even under their protocol.
+- **A different transform.** I used `log1p(DWPC * 1000)`; the original used mean
+  scaling followed by inverse hyperbolic sine.
+- **Negatives are unvalidated, not confirmed failures.** A pair with no treatment
+  edge may be an untried combination rather than a known non-treatment.
+
+## What I would do next
+
+1. **Build the permuted-graph baseline.** Five degree-preserving permutations and
+   a ΔAUROC per metapath. This is the step that turns "these features predict"
+   into "these features predict *for a biological reason*", and everything else
+   is lower value until it exists.
+2. **Enumerate length-3 and length-4 metapaths** instead of hand-picking six.
+3. **Report precision at a usable shortlist depth**, such as precision at the top
+   20 per disease, since that is what a person actually acts on.
+
+## Relevance to the work ahead
+
+The loop here is the one I expect to repeat on a proprietary graph: pull a
+subgraph, score paths between the entities of interest, and validate in a way
+that respects how the result will be used. Three things carry over directly.
+
+Degree damping is not optional on a graph with hubs. The holdout unit has to
+match the question: holding out pairs answers a different question from holding
+out diseases, and only one of them tells you about a disease you have not studied
+yet. And features must be built inside the fold, because a feature computed on
+the whole graph can quietly read the labels you think you have hidden, which is
+exactly what happened to me here.
+
+The habit I most want to carry over is the one that produced this report: getting
+a good number, not trusting it, and going looking for the reason it might be
+wrong.
