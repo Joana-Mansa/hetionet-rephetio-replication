@@ -18,27 +18,34 @@ graph in natural language: `notebooks/graphrag_ollama.ipynb`.
 ## Headline results
 
 Scored over the full training universe of 29,799 compound-disease pairs (755
-treatments, 29,044 non-treatments), validated five-fold with whole diseases held
-out so that no treatment edge of a held-out disease informs any feature:
+treatments, 29,044 non-treatments). Features are degree-weighted path counts over
+metapaths selected by the gain they show against five degree-preserving
+permutations of Hetionet, combined with a permutation-estimated degree prior in an
+elastic net, which is how the original method works.
 
-| Model | AUROC | AUPRC | Baseline |
-| --- | --- | --- | --- |
-| Gene metapaths + masked `CtDrD` | 0.833 | 0.177 | 0.025 |
-| Gene metapaths only (mechanism alone) | 0.728 | 0.114 | 0.025 |
+| Protocol | Model | AUROC |
+| --- | --- | --- |
+| Pair-level, as the paper | Degree prior alone | 0.850 |
+| Pair-level, as the paper | DWPC, 52 selected metapaths | 0.942 |
+| Pair-level, as the paper | **DWPC + prior** | **0.947** |
+| Whole diseases held out | Degree prior alone | 0.844 |
+| Whole diseases held out | DWPC, 35 mechanism-only metapaths | 0.749 |
+| Whole diseases held out | **DWPC + prior** | **0.880** |
 
-Under the original study's looser protocol (pair-level CV, only the focal edge
-hidden), all six metapaths give AUROC 0.893.
+The original reports **0.974** under the pair-level protocol. It drew its features
+from all 1,206 enumerated metapaths; memory limits confined this replication to
+the 134 of length 2 and 3, which is the main reason for the remaining gap.
 
-These are lower than the 0.926 of the first run. [REPORT.md](REPORT.md) explains
-why, and why the lower numbers are the ones to trust.
+The disease-grouped rows are stricter than anything the paper reports: no
+treatment edge belonging to a held-out disease informs any feature. The number to
+read there is not either model alone but the distance between them. The prior
+alone reaches 0.844, and the 35 mechanism-only metapaths lift it to 0.880, so
+gene-level biology adds a real increment on top of a strong degree baseline.
 
-For context on what 0.728 is worth: a degree prior that uses no biology at all,
-only how many treatments each compound and disease already has, scores AUROC
-0.851 when it is allowed to count the edge being predicted, 0.550 once that edge
-is removed, and exactly 0.500 under the strict disease holdout used above. The
-gene metapaths reach 0.728 in exactly the setting where the prior is worthless.
-That comparison, and the rest of the exploratory analysis, is in
-[dashboard.html](dashboard.html).
+An earlier pass using six hand-picked metapaths and no permutation testing is
+kept in [REPORT.md](REPORT.md) alongside this one, because the difference between
+them is itself a finding. One of those six, `CbGdD`, turns out to score below its
+own degree-preserving null and carries no signal at all.
 
 ## What is here
 
@@ -57,9 +64,17 @@ That comparison, and the rest of the exploratory analysis, is in
 | `dashboard.html` | The exploratory analysis as a self-contained page |
 | `notebooks/hetionet_dwpc.ipynb` | The original exploratory session, with outputs. Targets the pre-remodelling schema |
 | `notebooks/graphrag_ollama.ipynb` | GraphRAG over the graph with a local 3B model, with outputs |
+| `src/extract_dwpc.py` | DWPC for every Compound-Disease metapath on one hetnet, via hetmatpy |
+| `src/select_metapaths.py` | Delta AUROC against the permuted hetnets, with Benjamini-Hochberg FDR |
+| `src/prior.py` | XSwap degree prior from 744,975 permutations of the treatment network |
+| `src/model_rephetio.py` | Elastic net with an unpenalised prior, nested CV under both protocols |
 | `data/features.csv` | First-pass DWPC feature table (4,530 pairs) |
 | `data/features_corrected.csv` | Corrected feature table, with per-fold masked CtDrD |
 | `data/features_full.csv` | Full 29,799-pair training universe |
+
+| `data/metapath_selection.csv` | Real, permuted and delta AUROC per metapath, with FDR |
+| `data/prior.csv` | The degree prior per pair, raw and logit |
+| `data/model_results.csv` | AUROC for all six model and protocol combinations |
 
 Every number in the report regenerates from a committed CSV or a committed query.
 
@@ -159,6 +174,43 @@ ollama pull qwen2.5-coder:3b
 `evaluate.py` and `exploratory_analysis.py` run from the committed CSVs and need
 no database. Regenerating
 the feature tables from scratch does need Neo4j running, and takes a few minutes.
+
+### 5. The permutation pipeline
+
+The headline table regenerates from `data/metapath_selection.csv`,
+`data/prior.csv` and `data/model_results.csv`, all committed. Rebuilding them
+from scratch needs the six published hetnets, about 83 MB, which are not
+committed and need no database:
+
+```bash
+mkdir -p data/hetnets
+curl -L -o data/hetnets/hetionet-v1.0.json.bz2 \
+  https://github.com/hetio/hetionet/raw/main/hetnet/json/hetionet-v1.0.json.bz2
+for n in 1 2 3 4 5; do
+  curl -L -o data/hetnets/hetionet-v1.0-perm-$n.json.bz2 \
+    https://github.com/hetio/hetionet/raw/main/hetnet/permuted/json/hetionet-v1.0-perm-$n.json.bz2
+done
+
+# DWPC for every length-2 and length-3 metapath, on each of the six networks.
+# Each line is skipped if its output already exists, so an interrupted run resumes.
+run() {
+  [ -f "data/dwpc/dwpc-$2.csv.gz" ] && { echo "skip $2"; return; }
+  python -I src/extract_dwpc.py "$1" "$2" data/features_full.csv data/dwpc 3
+}
+run data/hetnets/hetionet-v1.0.json.bz2 real
+for n in 1 2 3 4 5; do
+  run "data/hetnets/hetionet-v1.0-perm-$n.json.bz2" "perm-$n"
+done
+
+python -I src/select_metapaths.py data/dwpc data/metapath_selection.csv
+python -I src/prior.py data/features_full.csv data/prior.csv 744975
+python src/model_rephetio.py \
+  data/dwpc/dwpc-real.csv.gz data/metapath_selection.csv data/prior.csv data
+```
+
+Budget real time for this. DWPC extraction is about 3 minutes per network, the
+prior about 40 minutes, and the nested cross-validation roughly 5.5 hours, almost
+all of it in the two models that carry all 52 metapaths.
 
 ## Relationship to upstream
 

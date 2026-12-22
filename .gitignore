@@ -14,3 +14,9 @@ venv/
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
+
+# Downloaded hetnets (real + 5 permuted), see README
+data/hetnets/
+*.bz2
+data/hetmats/
+data/dwpc/
